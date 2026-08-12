@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AGV R001 - Configurar Wi-Fi</title>
+<style>
+  :root {
+    --fundo: #1a1a1a;
+    --azul: #3377aa;
+    --azul-escuro: #22334a;
+    --verde: #22aa66;
+    --vermelho: #aa3333;
+    --texto: #eeeeee;
+    --texto-secundario: #999999;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--fundo);
+    color: var(--texto);
+    font-family: -apple-system, Roboto, Arial, sans-serif;
+    padding: 20px;
+    max-width: 480px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+  h1 { font-size: 20px; margin-bottom: 4px; }
+  p.subtitulo { color: var(--texto-secundario); font-size: 13px; margin-top: 0; margin-bottom: 24px; }
+
+  .cartao {
+    background: var(--azul-escuro);
+    border-radius: 10px;
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+
+  label {
+    display: block;
+    font-size: 13px;
+    color: var(--texto-secundario);
+    margin-bottom: 4px;
+    margin-top: 12px;
+  }
+  input {
+    width: 100%;
+    padding: 10px;
+    border-radius: 6px;
+    border: 1px solid #444;
+    background: #111;
+    color: var(--texto);
+    font-size: 15px;
+  }
+
+  button {
+    width: 100%;
+    padding: 14px;
+    border-radius: 8px;
+    border: none;
+    font-size: 15px;
+    font-weight: bold;
+    margin-top: 16px;
+    cursor: pointer;
+    color: white;
+  }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-azul { background: var(--azul); }
+  .btn-verde { background: var(--verde); }
+  .btn-vermelho { background: var(--vermelho); }
+
+  #statusConexao, #statusProvisionamento {
+    font-size: 13px;
+    color: var(--texto-secundario);
+    margin-top: 12px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+  }
+
+  .oculto { display: none; }
+
+  #avisoNavegador {
+    background: #3a2a1a;
+    border: 1px solid #aa7733;
+    border-radius: 8px;
+    padding: 12px;
+    font-size: 13px;
+    margin-bottom: 16px;
+  }
+</style>
+</head>
+<body>
+
+  <h1>AGV R001 — Configurar Wi-Fi</h1>
+  <p class="subtitulo">Conecta no Raspberry Pi via Bluetooth para definir a rede Wi-Fi. Depois disso, o painel de controle (câmera, temperatura, joystick) abre direto pelo navegador.</p>
+
+  <div id="avisoNavegador" class="oculto">
+    Este navegador não suporta Web Bluetooth. Use o <strong>Google Chrome</strong> no Android.
+  </div>
+
+  <div class="cartao">
+    <button id="btnConectar" class="btn-azul">Conectar via Bluetooth</button>
+    <div id="statusConexao">Toque em "Conectar via Bluetooth" para localizar o AGV-R001-Pi.</div>
+  </div>
+
+  <div class="cartao oculto" id="cartaoCredenciais">
+    <label for="inputSsid">Nome da rede Wi-Fi (SSID)</label>
+    <input id="inputSsid" type="text" placeholder="Nome da rede" autocomplete="off">
+
+    <label for="inputSenha">Senha da rede Wi-Fi</label>
+    <input id="inputSenha" type="password" placeholder="Senha">
+
+    <button id="btnEnviar" class="btn-azul">Enviar credenciais ao Pi</button>
+    <div id="statusProvisionamento"></div>
+  </div>
+
+  <div class="cartao oculto" id="cartaoAbrirPainel">
+    <button id="btnAbrirPainel" class="btn-verde">Abrir painel de controle</button>
+  </div>
+
+<script>
+// ===== Mesmos UUIDs e protocolo definidos no app_com_ble.py (funcao iniciar_servico_ble) =====
+// NAO mudar aqui sem mudar tambem no Pi - precisam ser identicos nos dois lados.
+const NOME_DISPOSITIVO = "AGV-R001-Pi";
+const UUID_SERVICO = "a1b2c3d0-0001-4000-8000-00805f9b34fb";
+const UUID_WIFI_CONFIG = "a1b2c3d0-0002-4000-8000-00805f9b34fb"; // write
+const UUID_STATUS = "a1b2c3d0-0003-4000-8000-00805f9b34fb";      // read + notify
+
+const btnConectar = document.getElementById("btnConectar");
+const btnEnviar = document.getElementById("btnEnviar");
+const btnAbrirPainel = document.getElementById("btnAbrirPainel");
+const statusConexao = document.getElementById("statusConexao");
+const statusProvisionamento = document.getElementById("statusProvisionamento");
+const cartaoCredenciais = document.getElementById("cartaoCredenciais");
+const cartaoAbrirPainel = document.getElementById("cartaoAbrirPainel");
+const inputSsid = document.getElementById("inputSsid");
+const inputSenha = document.getElementById("inputSenha");
+const avisoNavegador = document.getElementById("avisoNavegador");
+
+let dispositivoBle = null;
+let caracteristicaWifiConfig = null;
+let caracteristicaStatus = null;
+
+if (!navigator.bluetooth) {
+  avisoNavegador.classList.remove("oculto");
+  btnConectar.disabled = true;
+}
+
+btnConectar.addEventListener("click", conectarBle);
+btnEnviar.addEventListener("click", enviarCredenciais);
+
+async function conectarBle() {
+  try {
+    statusConexao.textContent = "Procurando " + NOME_DISPOSITIVO + "...";
+    btnConectar.disabled = true;
+
+    dispositivoBle = await navigator.bluetooth.requestDevice({
+      filters: [{ name: NOME_DISPOSITIVO }],
+      optionalServices: [UUID_SERVICO]
+    });
+
+    dispositivoBle.addEventListener("gattserverdisconnected", aoDesconectar);
+
+    statusConexao.textContent = "Conectando via GATT...";
+    const servidorGatt = await dispositivoBle.gatt.connect();
+
+    const servico = await servidorGatt.getPrimaryService(UUID_SERVICO);
+    caracteristicaWifiConfig = await servico.getCharacteristic(UUID_WIFI_CONFIG);
+    caracteristicaStatus = await servico.getCharacteristic(UUID_STATUS);
+
+    await caracteristicaStatus.startNotifications();
+    caracteristicaStatus.addEventListener("characteristicvaluechanged", aoReceberStatus);
+
+    statusConexao.textContent = "Conectado ao " + NOME_DISPOSITIVO + " via Bluetooth.";
+    cartaoCredenciais.classList.remove("oculto");
+    btnEnviar.disabled = false;
+    btnConectar.disabled = false;
+    btnConectar.textContent = "Reconectar via Bluetooth";
+
+  } catch (erro) {
+    statusConexao.textContent = "Erro ao conectar: " + erro.message;
+    btnConectar.disabled = false;
+  }
+}
+
+function aoDesconectar() {
+  statusConexao.textContent = "Conexão Bluetooth perdida. Toque em Reconectar.";
+  btnEnviar.disabled = true;
+}
+
+async function enviarCredenciais() {
+  const ssid = inputSsid.value.trim();
+  const senha = inputSenha.value;
+
+  if (!ssid) {
+    alert("Digite o SSID da rede.");
+    return;
+  }
+  if (!caracteristicaWifiConfig) {
+    alert("Ainda não conectado ao Pi via Bluetooth.");
+    return;
+  }
+
+  btnEnviar.disabled = true;
+  statusProvisionamento.textContent = "Enviando credenciais...";
+
+  try {
+    const payload = JSON.stringify({ ssid: ssid, senha: senha });
+    const bytes = new TextEncoder().encode(payload);
+    await caracteristicaWifiConfig.writeValue(bytes);
+    // A partir daqui, a resposta chega via notify (aoReceberStatus) - não por retorno direto.
+  } catch (erro) {
+    statusProvisionamento.textContent = "Falha ao enviar: " + erro.message;
+    btnEnviar.disabled = false;
+  }
+}
+
+function aoReceberStatus(evento) {
+  const valor = evento.target.value; // DataView
+  const texto = new TextDecoder().decode(valor);
+
+  let status;
+  try {
+    status = JSON.parse(texto);
+  } catch (erro) {
+    statusProvisionamento.textContent = "Status recebido em formato inesperado: " + texto;
+    return;
+  }
+
+  if (status.estado === "conectando") {
+    statusProvisionamento.textContent = "Pi conectando à rede... " + (status.mensagem || "");
+  } else if (status.estado === "erro") {
+    statusProvisionamento.textContent = "Erro no Pi: " + (status.mensagem || "");
+    btnEnviar.disabled = false; // permite tentar de novo sem reconectar
+  } else if (status.estado === "conectado") {
+    statusProvisionamento.textContent = "Wi-Fi configurado! IP: " + status.ip;
+    if (status.ip) {
+      cartaoAbrirPainel.classList.remove("oculto");
+      btnAbrirPainel.onclick = function () {
+        window.location.href = "http://" + status.ip + ":5000";
+      };
+    }
+  } else {
+    statusProvisionamento.textContent = "Estado: " + status.estado + " - " + (status.mensagem || "");
+  }
+}
+</script>
+</body>
+</html>
