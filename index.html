@@ -97,6 +97,14 @@
     Este navegador não suporta Web Bluetooth. Use o <strong>Google Chrome</strong> no Android.
   </div>
 
+  <div class="cartao oculto" id="cartaoAcessoDireto">
+    <div style="font-size:13px; color:var(--texto-secundario); margin-bottom:8px;">
+      Já configurado antes. Se o Pi e este dispositivo estiverem na mesma rede local, é possível acessar direto, sem repetir o Bluetooth.
+    </div>
+    <button id="btnAcessoDireto" class="btn-verde">Acessar controlador na rede local</button>
+    <div id="acessoDiretoIp" style="font-size:12px; color:var(--texto-secundario); margin-top:6px;"></div>
+  </div>
+
   <div class="cartao">
     <button id="btnConectar" class="btn-azul">Conectar via Bluetooth</button>
     <div id="statusConexao">Toque em "Conectar via Bluetooth" para localizar o AGV-R001-Pi.</div>
@@ -139,6 +147,37 @@ const avisoNavegador = document.getElementById("avisoNavegador");
 let dispositivoBle = null;
 let caracteristicaWifiConfig = null;
 let caracteristicaStatus = null;
+
+// ===== Acesso direto na rede local (item 1 - 13/08/2026) =====
+// Guarda so o ultimo IP conhecido do Pi (localStorage), sem checagem previa via
+// fetch: uma pagina HTTPS (GitHub Pages) tentando checar um endereco HTTP puro
+// (o Flask do Pi nao usa TLS) e tipicamente bloqueada pelo navegador como
+// "mixed content" antes mesmo de o resultado chegar. Por isso o botao so
+// guarda/mostra o IP e navega direto (navegacao de pagina inteira nao sofre
+// esse bloqueio) - mesma logica que ja existia no clique de "Abrir painel de
+// controle" apos o provisionamento, so que agora oferecido de saida, sem
+// precisar repetir o Bluetooth. NAO remove nem altera o fluxo BLE existente.
+const CHAVE_ULTIMO_IP = "agvUltimoIpConhecido";
+const cartaoAcessoDireto = document.getElementById("cartaoAcessoDireto");
+const btnAcessoDireto = document.getElementById("btnAcessoDireto");
+const acessoDiretoIp = document.getElementById("acessoDiretoIp");
+
+function salvarUltimoIp(ip) {
+  try { localStorage.setItem(CHAVE_ULTIMO_IP, ip); } catch (e) { /* localStorage indisponivel - ignora, so afeta esta conveniencia */ }
+}
+
+function exibirAcessoDiretoSeHouverIp() {
+  let ipSalvo = null;
+  try { ipSalvo = localStorage.getItem(CHAVE_ULTIMO_IP); } catch (e) { ipSalvo = null; }
+  if (!ipSalvo) return;
+  cartaoAcessoDireto.classList.remove("oculto");
+  acessoDiretoIp.textContent = "Último IP conhecido: " + ipSalvo;
+  btnAcessoDireto.onclick = function () {
+    window.location.href = "http://" + ipSalvo + ":5000";
+  };
+}
+
+exibirAcessoDiretoSeHouverIp();
 
 if (!navigator.bluetooth) {
   avisoNavegador.classList.remove("oculto");
@@ -234,6 +273,7 @@ function aoReceberStatus(evento) {
   } else if (status.estado === "conectado") {
     statusProvisionamento.textContent = "Wi-Fi configurado! IP: " + status.ip;
     if (status.ip) {
+      salvarUltimoIp(status.ip); // guarda para oferecer "acesso direto" na proxima visita (item 1)
       cartaoAbrirPainel.classList.remove("oculto");
       btnAbrirPainel.onclick = function () {
         window.location.href = "http://" + status.ip + ":5000";
